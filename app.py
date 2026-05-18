@@ -1,12 +1,19 @@
-#Isolation
-import sys; print(f"PYTHON VERSION: {sys.version}"); print(f"PYTHON PATH: {sys.executable}")
-
 from flask import Flask, render_template, request, jsonify
-import os
+
 import requests
 import firebase_admin
 from firebase_admin import credentials, firestore
+
 import numpy as np
+# ======================================================
+# EMBEDDING DEPENDENCIES - DISABLED
+# ======================================================
+# from PIL import Image
+# from io import BytesIO
+# import tensorflow_hub as hub
+# from embeddings import generate_embedding
+# from sklearn.metrics.pairwise import cosine_similarity
+
 import time
 import base64
 import math
@@ -14,15 +21,14 @@ import random
 from datetime import datetime, timedelta
 import uuid
 import json
-import ssl
-import socket
-import threading
-from collections import defaultdict
-import psutil  # Make sure this is in requirements.txt
-
+import os
 # ======================================================
 # APP INIT
 # ======================================================
+
+
+
+
 app = Flask(__name__)
 
 import tracemalloc
@@ -37,342 +43,28 @@ def debug_memory():
         "peak_mb": peak / 10**6
     })
 
-# ======================================================
-# SSL/TLS OPTIMIZATIONS
-# ======================================================
-ssl._create_default_https_context = ssl._create_unverified_context
-socket.setdefaulttimeout(30)
-app.config['PREFERRED_URL_SCHEME'] = 'https'
 
-# ======================================================
-# MEMORY LOGGING FUNCTION
-# ======================================================
-def log_memory(step=""):
-    """Log current memory usage"""
-    try:
-        process = psutil.Process(os.getpid())
-        memory_mb = process.memory_info().rss / (1024 * 1024)
-        print(f"📊 Memory [{step}]: {memory_mb:.2f} MB")
-        
-        if memory_mb > 400:
-            print(f"⚠️ WARNING: Memory high ({memory_mb:.2f} MB) - approaching Render limit!")
-    except:
-        pass  # Silently fail if psutil not available
 
 # ======================================================
 # FIREBASE CONFIG
 # ======================================================
-def get_firebase_client():
-    if not firebase_admin._apps:
-        firebase_key_base64 = os.environ.get("FIREBASE_KEY")
-        if not firebase_key_base64:
-            raise RuntimeError("FIREBASE_KEY environment variable not set")
-        decoded_key = base64.b64decode(firebase_key_base64).decode("utf-8")
-        cred = credentials.Certificate(json.loads(decoded_key))
-        firebase_admin.initialize_app(cred)
-    return firestore.client()
-
-db = None
+cred = credentials.Certificate("serviceAccountKey.json")
+firebase_admin.initialize_app(cred)
+db = firestore.client()
 
 # ======================================================
-# SEARCH INDEX - Lightning fast in-memory search
+# LOAD MODEL - DISABLED (embeddings not needed)
 # ======================================================
-class SearchIndex:
-    """High-performance search index for instant product lookup"""
-    
-    def __init__(self):
-        self.word_index = defaultdict(list)
-        self.prefix_index = defaultdict(set)
-        self.items_by_id = {}
-        self.last_built = None
-        self.total_items = 0
-        self.total_selling_units = 0
-        
-    def _generate_item_key(self, item, category, shop, is_selling_unit=False, sell_unit=None):
-        if is_selling_unit and sell_unit:
-            return f"su_{shop['shop_id']}_{item['item_id']}_{sell_unit['sell_unit_id']}"
-        return f"item_{shop['shop_id']}_{item['item_id']}"
-    
-    def _add_to_index(self, text, score, item_key, item_data):
-        if not text:
-            return
-        words = text.lower().split()
-        for word in words:
-            self.word_index[word].append({
-                "key": item_key,
-                "score": score,
-                "data": item_data
-            })
-            for i in range(1, len(word) + 1):
-                prefix = word[:i]
-                self.prefix_index[prefix].add(item_key)
-    
-    def build(self, shops_data):
-        start = time.time()
-        print("\n🔨 BUILDING SEARCH INDEX...")
-        
-        self.word_index.clear()
-        self.prefix_index.clear()
-        self.items_by_id.clear()
-        
-        item_count = 0
-        su_count = 0
-        
-        for shop in shops_data:
-            shop_id = shop["shop_id"]
-            shop_name = shop["shop_name"]
-            
-            for category in shop.get("categories", []):
-                category_id = category["category_id"]
-                category_name = category["category_name"]
-                
-                for item in category.get("items", []):
-                    item_count += 1
-                    
-                    base_item_data = {
-                        "type": "main_item",
-                        "item_id": item["item_id"],
-                        "main_item_id": item["item_id"],
-                        "category_id": category_id,
-                        "category_name": category_name,
-                        "name": item["name"],
-                        "display_name": item["name"],
-                        "thumbnail": item.get("thumbnail"),
-                        "sell_price": item.get("sell_price", 0),
-                        "base_unit": item.get("base_unit", "unit"),
-                        "batches": item.get("batches", []),
-                        "has_batches": item.get("has_batches", False),
-                        "shop_id": shop_id,
-                        "shop_name": shop_name,
-                        "category": category,
-                        "original_item": item
-                    }
-                    
-                    item_key = self._generate_item_key(item, category, shop)
-                    self.items_by_id[item_key] = base_item_data
-                    self._add_to_index(item["name"], 100, item_key, base_item_data)
-                    
-                    for su in item.get("selling_units", []):
-                        su_count += 1
-                        su_key = self._generate_item_key(item, category, shop, True, su)
-                        
-                        su_data = {
-                            "type": "selling_unit",
-                            "item_id": item["item_id"],
-                            "main_item_id": item["item_id"],
-                            "sell_unit_id": su["sell_unit_id"],
-                            "category_id": category_id,
-                            "category_name": category_name,
-                            "name": su.get("name", ""),
-                            "display_name": su.get("name", ""),
-                            "thumbnail": su.get("thumbnail") or item.get("thumbnail"),
-                            "price": su.get("sell_price", 0),
-                            "conversion_factor": su.get("conversion_factor", 1),
-                            "batch_links": su.get("batch_links", []),
-                            "has_batch_links": su.get("has_batch_links", False),
-                            "total_units_available": su.get("total_units_available", 0),
-                            "shop_id": shop_id,
-                            "shop_name": shop_name,
-                            "category": category,
-                            "original_item": item,
-                            "original_su": su,
-                            "batches": item.get("batches", [])
-                        }
-                        
-                        self.items_by_id[su_key] = su_data
-                        su_name = su.get("name", "")
-                        if su_name:
-                            self._add_to_index(su_name, 95, su_key, su_data)
-        
-        self.total_items = item_count
-        self.total_selling_units = su_count
-        self.last_built = time.time()
-        
-        print(f"✅ SEARCH INDEX BUILT in {time.time()-start:.2f}s")
-        print(f"   • {item_count} main items indexed")
-        print(f"   • {su_count} selling units indexed")
-        print(f"   • {len(self.word_index)} unique keywords")
-        print(f"   • {len(self.prefix_index)} prefixes available")
-    
-    def search(self, query, shop_id=None, limit=50):
-        if not query or len(query) < 2:
-            return []
-        
-        query = query.lower().strip()
-        start_time = time.time()
-        
-        direct_matches = []
-        if query in self.word_index:
-            for match in self.word_index[query]:
-                item_data = match["data"]
-                if shop_id and item_data.get("shop_id") != shop_id:
-                    continue
-                direct_matches.append({
-                    "score": match["score"],
-                    "data": item_data,
-                    "match_type": "exact_word"
-                })
-        
-        prefix_matches = []
-        if query in self.prefix_index:
-            for item_key in self.prefix_index[query]:
-                if item_key in self.items_by_id:
-                    item_data = self.items_by_id[item_key]
-                    if shop_id and item_data.get("shop_id") != shop_id:
-                        continue
-                    prefix_matches.append({
-                        "score": 70,
-                        "data": item_data,
-                        "match_type": "prefix"
-                    })
-        
-        seen_keys = set()
-        combined = []
-        for match in direct_matches + prefix_matches:
-            key = match["data"].get("sell_unit_id") or match["data"].get("item_id")
-            if key not in seen_keys:
-                seen_keys.add(key)
-                combined.append(match)
-        
-        combined.sort(key=lambda x: x["score"], reverse=True)
-        
-        results = []
-        for match in combined[:limit]:
-            item_data = match["data"]
-            if item_data["type"] == "main_item":
-                result_item = self._format_main_item(item_data, match)
-            else:
-                result_item = self._format_selling_unit(item_data, match)
-            results.append(result_item)
-        
-        search_time = (time.time() - start_time) * 1000
-        print(f"⚡ Index search: '{query}' found {len(results)} items in {search_time:.1f}ms")
-        
-        return results
-    
-    def _format_main_item(self, item_data, match):
-        item = item_data["original_item"]
-        batches = item.get("batches", [])
-        
-        best_batch = None
-        if batches:
-            sorted_batches = sorted(batches, key=lambda b: b.get("timestamp", 0))
-            for batch in sorted_batches:
-                if batch.get("quantity", 0) >= 0.999999:
-                    best_batch = batch
-                    break
-            if not best_batch and sorted_batches:
-                best_batch = sorted_batches[0]
-        
-        if best_batch:
-            batch_qty = float(best_batch.get("quantity", 0))
-            batch_status = "active_healthy" if batch_qty > 3 else "active_low_stock" if batch_qty >= 1 else "exhausted"
-            
-            return {
-                "type": "main_item",
-                "item_id": item_data["item_id"],
-                "main_item_id": item_data["item_id"],
-                "category_id": item_data["category_id"],
-                "category_name": item_data["category_name"],
-                "name": item_data["name"],
-                "display_name": item_data["name"],
-                "thumbnail": item_data["thumbnail"],
-                "batch_status": batch_status,
-                "batch_id": best_batch.get("batch_id"),
-                "batch_name": best_batch.get("batch_name", "Batch"),
-                "batch_remaining": batch_qty,
-                "real_available": batch_qty,
-                "price": round(float(best_batch.get("sell_price", 0)), 2),
-                "base_unit": best_batch.get("unit", item_data["base_unit"]),
-                "can_fulfill": batch_qty >= 0.999999,
-                "unit_type": "base",
-                "search_score": match["score"],
-                "next_batch_available": False,
-                "debug": {
-                    "match_type": match["match_type"],
-                    "search_method": "index"
-                }
-            }
-        
-        return {
-            "type": "main_item",
-            "item_id": item_data["item_id"],
-            "main_item_id": item_data["item_id"],
-            "category_id": item_data["category_id"],
-            "category_name": item_data["category_name"],
-            "name": item_data["name"],
-            "display_name": item_data["name"],
-            "thumbnail": item_data["thumbnail"],
-            "batch_status": "no_batches",
-            "batch_id": None,
-            "batch_remaining": 0,
-            "real_available": 0,
-            "price": 0,
-            "can_fulfill": False,
-            "unit_type": "base",
-            "search_score": match["score"],
-            "debug": {
-                "match_type": match["match_type"],
-                "search_method": "index"
-            }
-        }
-    
-    def _format_selling_unit(self, item_data, match):
-        su = item_data["original_su"]
-        batches = item_data["batches"]
-        conversion = float(item_data["conversion_factor"])
-        
-        available_units = 0
-        best_batch = None
-        if batches:
-            sorted_batches = sorted(batches, key=lambda b: b.get("timestamp", 0))
-            for batch in sorted_batches:
-                batch_qty = float(batch.get("quantity", 0))
-                if batch_qty > 0:
-                    available_units += batch_qty * conversion
-                    if not best_batch:
-                        best_batch = batch
-        
-        batch_status = "active_healthy" if available_units > 10 else "active_low_stock" if available_units >= 1 else "out_of_stock"
-        
-        unit_price = 0
-        if best_batch and conversion > 0:
-            unit_price = float(best_batch.get("sell_price", 0)) / conversion
-        
-        return {
-            "type": "selling_unit",
-            "item_id": item_data["item_id"],
-            "main_item_id": item_data["item_id"],
-            "sell_unit_id": item_data["sell_unit_id"],
-            "category_id": item_data["category_id"],
-            "category_name": item_data["category_name"],
-            "name": su.get("name", ""),
-            "display_name": su.get("name", ""),
-            "parent_item_name": item_data["original_item"]["name"],
-            "thumbnail": item_data["thumbnail"],
-            "batch_status": batch_status,
-            "batch_id": best_batch.get("batch_id") if best_batch else None,
-            "batch_name": best_batch.get("batch_name", "Batch") if best_batch else None,
-            "real_available_units": available_units,
-            "price": round(unit_price, 4),
-            "available_stock": available_units,
-            "conversion_factor": conversion,
-            "base_unit": best_batch.get("unit", "unit") if best_batch else "unit",
-            "can_fulfill": available_units > 0.000001,
-            "has_batch_links": item_data["has_batch_links"],
-            "unit_type": "selling_unit",
-            "search_score": match["score"],
-            "matched_by": match["match_type"],
-            "debug": {
-                "match_type": match["match_type"],
-                "search_method": "index",
-                "batch_available_units": available_units,
-                "conversion_applied": conversion
-            }
-        }
+# print("[INIT] Loading TensorFlow Hub model...")
+# model = hub.load(
+#     "https://tfhub.dev/google/imagenet/mobilenet_v2_100_224/feature_vector/5"
+# )
+# print("[READY] Model loaded successfully.")
+model = None
+print("[INFO] Embeddings disabled - model not loaded")
 
 # ======================================================
-# CACHE AND REFRESH FUNCTION 
+# FULL SHOP CACHE (STRICTLY PER SHOP) - UPDATED WITH BATCH TRACKING
 # ======================================================
 embedding_cache_full = {
     "shops": [],
@@ -380,18 +72,26 @@ embedding_cache_full = {
     "total_shops": 0
 }
 
-# Debouncing variables
+
+# ======================================================
+# DEBOUNCING FOR CACHE REFRESHES (UPDATED WITH FASTER REFRESH)
+# ======================================================
+import threading
+import time
+
 _last_refresh_time = 0
 _refresh_timer = None
 # REDUCED COOLDOWN FOR FASTER REFRESHES
 REFRESH_COOLDOWN = 5   # Reduced from 30 to 5 seconds
 REFRESH_DELAY = 1      # Reduced from 2 to 1 second
 
+
+
+
+
+
 def refresh_full_item_cache():
     """OPTIMIZED: Batches Firestore reads for 10x faster performance"""
-    global search_index  # CRITICAL: Tell Python this is a global variable
-    
-    log_memory("before refresh")
     start = time.time()
     print("\n[INFO] Refreshing FULL shop cache (OPTIMIZED)...")
 
@@ -432,16 +132,12 @@ def refresh_full_item_cache():
                 for batch in batches:
                     processed_batches.append({
                         "batch_id": batch.get("id", f"batch_{int(time.time()*1000)}"),
-                        "batch_name": batch.get("batchName", batch.get("batch_name", "Batch")),
                         "quantity": float(batch.get("quantity", 0)),
-                        "remaining_quantity": float(batch.get("quantity", 0)),
                         "unit": batch.get("unit", "unit"),
                         "buy_price": float(batch.get("buyPrice", 0) or batch.get("buy_price", 0)),
                         "sell_price": float(batch.get("sellPrice", 0) or batch.get("sell_price", 0)),
                         "timestamp": batch.get("timestamp", 0),
-                        "date": batch.get("date", ""),
-                        "added_by": batch.get("addedBy", ""),
-                        "selling_unit_allocations": batch.get("sellingUnitAllocations", {})
+                        "batch_name": batch.get("batchName", batch.get("batch_name", "Batch")),
                     })
 
                 # Get selling units for this item (ONE query)
@@ -456,28 +152,14 @@ def refresh_full_item_cache():
                     
                     for sell_unit_doc in sell_units_docs:
                         su_data = sell_unit_doc.to_dict()
-                        sell_unit_id = sell_unit_doc.id
-                        
-                        # Get batch links
-                        batch_links = su_data.get("batchLinks", [])
-                        total_units_available = 0
-                        
-                        for link in batch_links:
-                            total_units_available += link.get("maxUnitsAvailable", 0) - link.get("allocatedUnits", 0)
-                        
                         selling_units.append({
                             "sell_unit_id": sell_unit_doc.id,
                             "name": su_data.get("name", ""),
                             "conversion_factor": float(su_data.get("conversionFactor", 1.0)),
                             "sell_price": float(su_data.get("sellPrice", 0.0)),
                             "images": su_data.get("images", []),
-                            "is_base_unit": su_data.get("isBaseUnit", False),
                             "thumbnail": su_data.get("images", [None])[0] if su_data.get("images") else None,
-                            "created_at": su_data.get("createdAt"),
-                            "updated_at": su_data.get("updatedAt"),
-                            "batch_links": batch_links,
-                            "total_units_available": total_units_available,
-                            "has_batch_links": len(batch_links) > 0
+                            "batch_links": su_data.get("batchLinks", []),
                         })
                 except Exception:
                     pass  # Silently fail - no need to print
@@ -500,7 +182,6 @@ def refresh_full_item_cache():
                     "category_name": category_entry["category_name"],
                     "batches": processed_batches,
                     "has_batches": len(processed_batches) > 0,
-                    "total_stock_from_batches": total_stock_from_batches
                 })
 
             if category_entry["items"]:
@@ -513,16 +194,7 @@ def refresh_full_item_cache():
     embedding_cache_full["total_shops"] = len(shops_result)
     embedding_cache_full["last_updated"] = time.time()
 
-    # ===== CRITICAL FIX: Initialize search_index if it doesn't exist =====
-    if search_index is None:
-        print("🔧 Initializing search index for the first time...")
-        search_index = SearchIndex()
-    
-    # Build search index after cache refresh
-    print("🔨 Building search index...")
-    search_index.build(shops_result)
-
-    # Cache statistics
+    # Cache statistics (minimal)
     total_main_items = sum(len(c["items"]) for s in shops_result for c in s["categories"])
     total_selling_units = sum(len(i.get("selling_units", [])) for s in shops_result for c in s["categories"] for i in c["items"])
     total_batches = sum(len(i.get("batches", [])) for s in shops_result for c in s["categories"] for i in c["items"])
@@ -530,9 +202,10 @@ def refresh_full_item_cache():
     elapsed = round((time.time()-start)*1000, 2)
     print(f"[READY] Cached {len(shops_result)} shops, {total_main_items} items, {total_selling_units} selling units, {total_batches} batches")
     print(f"[TIME] Cache refresh took {elapsed}ms (OPTIMIZED)")
-    log_memory("after refresh")
     
     return shops_result
+
+
 
 # ======================================================
 # DEBOUNCED CACHE REFRESH FUNCTION
@@ -562,6 +235,11 @@ def debounced_refresh_cache():
     _refresh_timer = threading.Timer(REFRESH_DELAY, do_refresh)
     _refresh_timer.start()
 
+
+
+
+
+
 # ======================================================
 # IMPROVED LISTENERS WITH DETAILED LOGGING
 # ======================================================
@@ -575,6 +253,7 @@ def on_full_item_snapshot(col_snapshot, changes, read_time):
     if changes:
         print(f"[LISTENER] 📦 Total {len(changes)} main item change(s) detected → scheduling cache refresh")
         debounced_refresh_cache()
+
 
 def on_selling_units_snapshot(col_snapshot, changes, read_time):
     """Listener for changes to selling units - DEBOUNCED with detailed logging"""
@@ -679,6 +358,7 @@ def allocate_selling_unit_fifo(batch_links, requested_units, conversion_factor):
         return {"success": False, "error": "No batch links available"}
     
     # Sort batch links (FIFO - we need to get batch timestamps from cache)
+    # For now, use the order they appear (should be FIFO if created properly)
     sorted_links = sorted(batch_links, key=lambda x: x.get("batchTimestamp", 0))
     
     allocation = []
@@ -851,7 +531,7 @@ def pricing():
         title="Pricing - Superkeeper",
         meta_desc="Simple, seat-based pricing. Start free, upgrade as you grow.",
         active_page="pricing",
-        plans=PLANS_CONFIG.values(),
+        plans=PLANS_CONFIG.values(),  # Pass all plans to template
         annual_discounts=annual_discounts,
         featured_plan="TEAM"
     )
@@ -879,67 +559,745 @@ def dashboard():
     return render_template("dashboard.html")
 
 # ======================================================
-# OPTIMIZED SALES SEARCH ROUTE - NOW LIGHTNING FAST! ⚡
+# VECTORIZE ITEM - DISABLED (embeddings not needed)
+# ======================================================
+# @app.route("/vectorize-item", methods=["POST"])
+# def vectorize_item():
+#     try:
+#         data = request.get_json(force=True)
+#
+#         required = [
+#             "event",
+#             "image_url",
+#             "item_id",
+#             "shop_id",
+#             "category_id",
+#             "image_index",
+#             "timestamp",
+#         ]
+#
+#         missing = [k for k in required if k not in data]
+#         if missing:
+#             return jsonify({"status": "error", "missing_fields": missing}), 400
+#
+#         print(f"📥 /vectorize-item → {data['item_id']} image {data['image_index']}")
+#
+#         response = requests.get(data["image_url"], timeout=10)
+#         img = Image.open(BytesIO(response.content)).convert("RGB")
+#         img = img.resize((224, 224))
+#
+#         vector = generate_embedding(np.array(img))
+#
+#         db.collection("Shops") \
+#             .document(data["shop_id"]) \
+#             .collection("categories") \
+#             .document(data["category_id"]) \
+#             .collection("items") \
+#             .document(data["item_id"]) \
+#             .collection("embeddings") \
+#             .document(str(data["image_index"])) \
+#             .set({
+#                 "vector": vector.tolist(),
+#                 "model": "mobilenet_v2_100_224",
+#                 "updatedAt": firestore.SERVER_TIMESTAMP,
+#             })
+#
+#         return jsonify({
+#             "status": "success",
+#             "embedding_length": len(vector),
+#         })
+#
+#     except Exception as e:
+#         print("🔥 /vectorize-item error:", e)
+#         return jsonify({"status": "error", "message": str(e)}), 500
+
+# ======================================================
+# BATCH-AWARE SALES SEARCH ROUTE WITH FIXED CONVERSION LOGIC
 # ======================================================
 @app.route("/sales", methods=["POST"])
 def sales():
     """
-    OPTIMIZED SEARCH using in-memory index - 100x faster!
+    SUPER SMART BATCH-AWARE SALES SEARCH WITH AUTO-SWITCHING
+    WITH FIXED CONVERSION LOGIC FOR SELLING UNITS
     """
-    global search_index
-    
     try:
         start_time = time.time()
         data = request.get_json() or {}
         
+        # Log the incoming request
+        print(f"\n{'='*80}")
+        print(f"🔍 SEARCH REQUEST RECEIVED at {time.strftime('%H:%M:%S')}")
+        print(f"{'='*80}")
+        print(f"📋 Request Data: {json.dumps(data, indent=2)}")
+
+        # Get query and shop_id
         query = (data.get("query") or "").lower().strip()
         shop_id = data.get("shop_id")
         customer_cart_id = data.get("cart_id")
         
-        print(f"\n⚡ SEARCH: '{query}' for shop {shop_id}")
+        print(f"🎯 Search Query: '{query}' (original: '{data.get('query', '')}')")
+        print(f"🏪 Shop ID: {shop_id}")
+        print(f"🛒 Cart ID: {customer_cart_id}")
 
-        if not query or len(query) < 2 or not shop_id:
+        if not query or not shop_id:
+            error_msg = f"Missing {'query' if not query else ''}{' and ' if not query and not shop_id else ''}{'shop_id' if not shop_id else ''}"
+            print(f"❌ {error_msg}")
             return jsonify({
                 "items": [],
                 "meta": {
-                    "error": "Missing query or shop_id",
+                    "error": error_msg,
                     "processing_time_ms": round((time.time() - start_time) * 1000, 2)
                 }
             }), 400
 
-        # Check if search_index exists
-        if search_index is None:
-            print("⚠️ Search index not initialized, rebuilding cache...")
-            refresh_full_item_cache()
+        # Find shop in cache
+        print(f"\n📦 LOOKING FOR SHOP {shop_id} IN CACHE...")
+        shop = next((s for s in embedding_cache_full["shops"] if s["shop_id"] == shop_id), None)
+        if not shop:
+            print(f"❌ Shop {shop_id} NOT FOUND in cache")
+            return jsonify({
+                "items": [],
+                "meta": {
+                    "error": f"Shop {shop_id} not found",
+                    "processing_time_ms": round((time.time() - start_time) * 1000, 2)
+                }
+            }), 404
+
+        shop_name = shop.get("shop_name", "Unnamed")
+        print(f"✅ Found shop: {shop_name}")
+        print(f"📊 Shop has {len(shop.get('categories', []))} categories")
+        
+        results = []
+        search_debug_info = []
+
+        # --------------------------------------------------
+        # HELPER FUNCTIONS FOR SMART BATCH LOGIC - FIXED!
+        # --------------------------------------------------
+        
+        def get_cart_reservations(item_id, batch_id=None):
+            """Get reserved quantities from active carts (simulated)"""
+            return 0
+        
+        def calculate_real_availability(batch, unit_type="base", conversion_factor=1):
+            """Calculate REAL available quantity considering cart reservations - FIXED CONVERSION!"""
+            batch_qty = float(batch.get("quantity", 0))
+            batch_id = batch.get("batch_id")
+            item_id = batch.get("item_id", "")
             
-        # Use search index
-        results = search_index.search(query, shop_id)
+            reserved = get_cart_reservations(item_id, batch_id)
+            real_available = max(0, batch_qty - reserved)
+            
+            if unit_type == "selling_unit" and conversion_factor > 0:
+                # FIXED: MULTIPLY by conversion_factor, not divide!
+                # Example: 1 carton × 10 = 10 Ram sticks available
+                available_selling_units = real_available * conversion_factor
+                
+                # Selling units can be sold as long as there's ANY stock
+                can_fulfill_selling_unit = available_selling_units >= 0.000001
+                
+                return {
+                    "real_quantity": real_available,  # In parent units (e.g., cartons)
+                    "available_selling_units": available_selling_units,  # In selling units (e.g., Ram sticks)
+                    "can_fulfill_base": real_available >= 1,
+                    "can_fulfill_selling_unit": can_fulfill_selling_unit,
+                    "is_partial": available_selling_units < 1  # For UI display
+                }
+            else:
+                # Base units logic
+                return {
+                    "real_quantity": real_available,
+                    "available_selling_units": 0,
+                    "can_fulfill_base": real_available >= 1,
+                    "can_fulfill_selling_unit": False,
+                    "is_partial": False
+                }
         
-        processing_time = (time.time() - start_time) * 1000
+        def find_best_batch_for_unit(batches, unit_type, conversion_factor=1, current_batch_id=None):
+            """Find the best batch for a specific unit type"""
+            if not batches:
+                return None, []
+            
+            sorted_batches = sorted(batches, key=lambda b: b.get("timestamp", 0))
+            best_batch = None
+            alternative_batches = []
+            
+            for batch in sorted_batches:
+                availability = calculate_real_availability(batch, unit_type, conversion_factor)
+                
+                is_current_batch = (current_batch_id == batch.get("batch_id"))
+                
+                if unit_type == "base":
+                    can_fulfill = availability["can_fulfill_base"]
+                else:
+                    can_fulfill = availability["can_fulfill_selling_unit"]
+                
+                batch_info = {
+                    "batch": batch,
+                    "availability": availability,
+                    "can_fulfill": can_fulfill,
+                    "is_current": is_current_batch,
+                    "available_selling_units": availability.get("available_selling_units", 0)
+                }
+                
+                if is_current_batch and can_fulfill:
+                    return batch_info, alternative_batches
+                
+                if can_fulfill and not best_batch:
+                    best_batch = batch_info
+                else:
+                    alternative_batches.append(batch_info)
+            
+            # If no batch can fulfill, return the first batch anyway
+            if not best_batch and sorted_batches:
+                first_batch = sorted_batches[0]
+                availability = calculate_real_availability(first_batch, unit_type, conversion_factor)
+                best_batch = {
+                    "batch": first_batch,
+                    "availability": availability,
+                    "can_fulfill": availability.get("can_fulfill_selling_unit", False),
+                    "is_current": False,
+                    "is_fallback": True,
+                    "available_selling_units": availability.get("available_selling_units", 0)
+                }
+                print(f"        🔄 Using fallback batch")
+            
+            return best_batch, alternative_batches
         
+        def generate_notifications(batch_info, unit_type, conversion_factor=1):
+            """Generate smart notifications for batch"""
+            notifications = []
+            batch = batch_info.get("batch", {})
+            availability = batch_info.get("availability", {})
+            
+            if not batch:
+                return notifications
+            
+            if unit_type == "base":
+                # Base unit notifications
+                real_qty = availability.get("real_quantity", 0)
+                if 0 < real_qty < 5:
+                    notifications.append({
+                        "type": "low_stock_warning",
+                        "message": f"Only {real_qty:.1f} base units left in '{batch.get('batch_name', 'current')}' batch",
+                        "severity": "warning"
+                    })
+            else:
+                # Selling unit notifications
+                available_units = availability.get("available_selling_units", 0)
+                if available_units > 0:
+                    if available_units < 3:
+                        notifications.append({
+                            "type": "low_stock_warning",
+                            "message": f"Only {available_units:.1f} selling units left in '{batch.get('batch_name', 'current')}' batch",
+                            "severity": "warning"
+                        })
+                    
+                    # Check if it's a partial unit (less than 1)
+                    if 0 < available_units < 1:
+                        notifications.append({
+                            "type": "partial_stock",
+                            "message": f"Partial stock available ({available_units:.2f} units)",
+                            "severity": "info"
+                        })
+            
+            # Insufficient quantity warning
+            if not batch_info.get("can_fulfill", False):
+                if unit_type == "base":
+                    notifications.append({
+                        "type": "insufficient_for_base",
+                        "message": "Not enough for base units (needs ≥1)",
+                        "severity": "error",
+                        "suggestion": "Try selling units instead"
+                    })
+                else:
+                    # For selling units, check if there's ANY stock
+                    if availability.get("available_selling_units", 0) <= 0:
+                        notifications.append({
+                            "type": "out_of_stock",
+                            "message": "Out of stock for selling units",
+                            "severity": "error"
+                        })
+                    else:
+                        # There's some stock but maybe not enough
+                        notifications.append({
+                            "type": "limited_stock",
+                            "message": "Limited stock available",
+                            "severity": "warning"
+                        })
+            
+            return notifications
+        
+        # --------------------------------------------------
+        # ENHANCED SEARCH SCORING FUNCTION
+        # --------------------------------------------------
+        
+        def calculate_search_score(text, search_query, debug_name=""):
+            """Calculate search relevance score (0-100) with detailed debugging"""
+            if not text or not search_query:
+                if debug_name:
+                    print(f"    {debug_name}: No text or query (score: 0)")
+                return 0, []
+            
+            text_lower = text.lower()
+            query_lower = search_query.lower()
+            
+            debug_steps = []
+            
+            if text_lower == query_lower:
+                debug_steps.append(f"Exact match: '{text}' == '{search_query}'")
+                if debug_name:
+                    print(f"    {debug_name}: ✅ EXACT MATCH (score: 100)")
+                return 100, debug_steps
+            
+            if text_lower.startswith(query_lower):
+                debug_steps.append(f"Starts with query: '{text}' starts with '{search_query}'")
+                if debug_name:
+                    print(f"    {debug_name}: ✅ STARTS WITH (score: 90)")
+                return 90, debug_steps
+            
+            words = text_lower.split()
+            for word in words:
+                if word.startswith(query_lower):
+                    debug_steps.append(f"Word starts with: word '{word}' in '{text}' starts with '{search_query}'")
+                    if debug_name:
+                        print(f"    {debug_name}: ✅ WORD STARTS WITH (score: 85)")
+                    return 85, debug_steps
+            
+            padded_text = f" {text_lower} "
+            padded_query = f" {query_lower} "
+            if padded_query in padded_text:
+                debug_steps.append(f"Whole word match: '{search_query}' found as whole word in '{text}'")
+                if debug_name:
+                    print(f"    {debug_name}: ✅ WHOLE WORD MATCH (score: 80)")
+                return 80, debug_steps
+            
+            if query_lower in text_lower:
+                position = text_lower.find(query_lower)
+                position_penalty = min(position * 0.5, 10)
+                score = max(70, 79 - position_penalty)
+                debug_steps.append(f"Partial match at position {position}: '{search_query}' found in '{text}' (penalty: {position_penalty:.1f})")
+                if debug_name:
+                    print(f"    {debug_name}: ✅ PARTIAL MATCH at position {position} (score: {score:.1f})")
+                return score, debug_steps
+            
+            debug_steps.append(f"No match: '{search_query}' not found in '{text}'")
+            if debug_name:
+                print(f"    {debug_name}: ❌ NO MATCH (score: 0)")
+            return 0, debug_steps
+
+        # --------------------------------------------------
+        # IMPROVED SEARCH LOGIC
+        # --------------------------------------------------
+        
+        print(f"\n🔍 SEARCHING ACROSS SHOP '{shop_name}'...")
+        total_items_scanned = 0
+        total_selling_units_scanned = 0
+        
+        for category_idx, category in enumerate(shop.get("categories", [])):
+            category_id = category.get("category_id")
+            category_name = category.get("category_name")
+            
+            print(f"\n  📂 Category {category_idx+1}: {category_name} (ID: {category_id})")
+            print(f"  {'─'*60}")
+
+            for item_idx, item in enumerate(category.get("items", [])):
+                item_name = item.get("name", "")
+                item_name_lower = item_name.lower()
+                item_id = item.get("item_id")
+                batches = item.get("batches", [])
+                
+                if not batches:
+                    continue
+                
+                total_items_scanned += 1
+                
+                print(f"\n    📍 Item {item_idx+1}: '{item_name}' (ID: {item_id})")
+                print(f"      Has {len(batches)} batch(es), {len(item.get('selling_units', []))} selling unit(s)")
+                
+                batches = item.get("batches", [])
+                if not batches:
+                    print(f"      ⚠️  Skipping - no batches")
+                    continue
+                
+                current_batch_id = None
+                
+                # --------------------------------------------------
+                # PROCESS MAIN ITEM (BASE UNITS)
+                # --------------------------------------------------
+                print(f"      🔍 Checking main item match...")
+                main_item_score, main_item_debug = calculate_search_score(
+                    item_name, query, f"Main Item '{item_name}'"
+                )
+                main_item_matches = main_item_score > 0
+                
+                if main_item_matches:
+                    print(f"      ✅ MAIN ITEM MATCHED with score {main_item_score}")
+                    
+                    best_batch_info, alternative_batches = find_best_batch_for_unit(
+                        batches, "base", current_batch_id=current_batch_id
+                    )
+                    
+                    if best_batch_info:
+                        batch = best_batch_info["batch"]
+                        availability = best_batch_info["availability"]
+                        notifications = generate_notifications(best_batch_info, "base")
+                        
+                        real_qty = availability["real_quantity"]
+                        if real_qty >= 1:
+                            batch_status = "active_healthy" if real_qty > 3 else "active_low_stock"
+                        elif real_qty > 0:
+                            batch_status = "insufficient_for_base"
+                        else:
+                            batch_status = "exhausted"
+                        
+                        next_available_batch = None
+                        for alt in alternative_batches:
+                            if alt.get("can_fulfill", False):
+                                next_available_batch = alt["batch"]
+                                break
+                        
+                        main_item_response = {
+                            "type": "main_item",
+                            "item_id": item_id,
+                            "main_item_id": item_id,
+                            "category_id": item.get("category_id") or category_id,
+                            "category_name": item.get("category_name") or category_name,
+                            "name": item_name,
+                            "display_name": item_name,
+                            "thumbnail": item.get("thumbnail"),
+                            "batch_status": batch_status,
+                            "batch_id": batch.get("batch_id"),
+                            "batch_name": batch.get("batch_name"),
+                            "batch_remaining": availability["real_quantity"],
+                            "real_available": availability["real_quantity"],
+                            "price": round(float(batch.get("sell_price", 0)), 2),
+                            "base_unit": batch.get("unit", item.get("base_unit", "unit")),
+                            "batch_switch_required": not best_batch_info.get("can_fulfill", False),
+                            "can_fulfill": best_batch_info.get("can_fulfill", False),
+                            "is_current_batch": best_batch_info.get("is_current", False),
+                            "next_batch_available": next_available_batch is not None,
+                            "next_batch_id": next_available_batch.get("batch_id") if next_available_batch else None,
+                            "next_batch_name": next_available_batch.get("batch_name") if next_available_batch else None,
+                            "next_batch_price": round(float(next_available_batch.get("sell_price", 0)), 2) if next_available_batch else None,
+                            "notifications": notifications,
+                            "unit_type": "base",
+                            "search_score": main_item_score,
+                            "parent_item_name": item_name,
+                            "debug": {
+                                "match_type": "main_item_direct",
+                                "matched_text": item_name,
+                                "score_calculation": main_item_debug,
+                                "query_used": query,
+                                "batch_availability": real_qty
+                            }
+                        }
+                        results.append(main_item_response)
+                        
+                        search_debug_info.append({
+                            "item_name": item_name,
+                            "type": "main_item",
+                            "score": main_item_score,
+                            "batch_status": batch_status,
+                            "can_fulfill": best_batch_info.get("can_fulfill", False)
+                        })
+                        
+                        print(f"      📝 Added to results (score: {main_item_score}, batch: {batch_status})")
+                    else:
+                        print(f"      ⚠️  No suitable batch found")
+                else:
+                    print(f"      ❌ No match for main item")
+
+                # --------------------------------------------------
+                # PROCESS SELLING UNITS WITH CORRECTED CONVERSION
+                # --------------------------------------------------
+                selling_units = item.get("selling_units", [])
+                total_selling_units_scanned += len(selling_units)
+                
+                if selling_units:
+                    print(f"      🔍 Checking {len(selling_units)} selling unit(s)...")
+                
+                for su_idx, su in enumerate(selling_units):
+                    su_name = su.get("name", "")
+                    su_display_name = su.get("display_name", su_name)
+                    
+                    su_scores = []
+                    su_debug_info = []
+                    
+                    su_name_score, su_name_debug = calculate_search_score(
+                        su_name, query, f"SU Name '{su_name}'"
+                    )
+                    if su_name_score > 0:
+                        su_scores.append(("su_name", su_name_score))
+                        su_debug_info.extend([f"SU Name: {d}" for d in su_name_debug])
+                    
+                    su_display_score, su_display_debug = calculate_search_score(
+                        su_display_name, query, f"SU Display '{su_display_name}'"
+                    )
+                    if su_display_score > 0:
+                        su_scores.append(("su_display", su_display_score))
+                        su_debug_info.extend([f"SU Display: {d}" for d in su_display_debug])
+                    
+                    parent_item_score, parent_debug = calculate_search_score(item_name, query, f"Parent '{item_name}'")
+                    if parent_item_score > 50:
+                        inherited_score = parent_item_score * 0.7
+                        su_scores.append(("parent_inherited", inherited_score))
+                        su_debug_info.extend([f"Parent Inheritance: {d} (inherited: {inherited_score:.1f})" for d in parent_debug])
+                    
+                    if su_scores:
+                        best_score_type, max_score = max(su_scores, key=lambda x: x[1])
+                        
+                        if max_score > 30:
+                            print(f"      ✅ Selling Unit {su_idx+1}: '{su_display_name}' matched via {best_score_type} (score: {max_score:.1f})")
+                            
+                            conversion = float(su.get("conversion_factor", 1))
+                            if conversion <= 0:
+                                print(f"      ⚠️  Skipping - invalid conversion factor: {conversion}")
+                                continue
+                            
+                            # Find the best batch for this selling unit
+                            best_batch_info, alternative_batches = find_best_batch_for_unit(
+                                batches, "selling_unit", conversion, current_batch_id
+                            )
+                            
+                            batch = None
+                            availability = None
+                            can_fulfill = False
+                            batch_status = "no_suitable_batch"
+                            notifications = []
+                            unit_price = 0
+                            available_selling_units = 0
+                            
+                            if best_batch_info:
+                                batch = best_batch_info["batch"]
+                                availability = best_batch_info["availability"]
+                                notifications = generate_notifications(best_batch_info, "selling_unit", conversion)
+                                can_fulfill = best_batch_info.get("can_fulfill", False)
+                                available_selling_units = availability.get("available_selling_units", 0)
+                                
+                                # Determine batch status
+                                if available_selling_units >= 1:
+                                    batch_status = "active_healthy" if available_selling_units > 10 else "active_low_stock"
+                                elif available_selling_units > 0:
+                                    batch_status = "partial_stock"
+                                else:
+                                    batch_status = "out_of_stock"
+                                
+                                # Calculate price per selling unit
+                                if batch and conversion > 0:
+                                    unit_price = float(batch.get("sell_price", 0)) / conversion
+                                
+                                print(f"        ✅ Found batch: {batch.get('batch_name', 'unnamed')}")
+                                print(f"        📊 Available selling units: {available_selling_units} (conversion: {conversion})")
+                            else:
+                                print(f"        ⚠️  No suitable batch found, showing anyway")
+                                
+                                if batches:
+                                    # Use first batch for display purposes
+                                    first_batch = sorted(batches, key=lambda b: b.get("timestamp", 0))[0]
+                                    batch = first_batch
+                                    availability = calculate_real_availability(first_batch, "selling_unit", conversion)
+                                    available_selling_units = availability.get("available_selling_units", 0)
+                                    
+                                    if conversion > 0 and batch.get("sell_price"):
+                                        unit_price = float(batch.get("sell_price", 0)) / conversion
+                                    
+                                    notifications = [{
+                                        "type": "no_batch_link",
+                                        "message": "No batch link configured",
+                                        "severity": "warning"
+                                    }]
+                                    batch_status = "no_batch_link"
+                                else:
+                                    notifications = [{
+                                        "type": "no_batches",
+                                        "message": "No stock batches available",
+                                        "severity": "error"
+                                    }]
+                                    batch_status = "no_batches"
+                            
+                            # Find next available batch
+                            next_available_batch = None
+                            if alternative_batches:
+                                for alt in alternative_batches:
+                                    if alt.get("can_fulfill", False):
+                                        next_available_batch = alt["batch"]
+                                        break
+                            
+                            next_unit_price = None
+                            if next_available_batch and conversion > 0:
+                                next_unit_price = float(next_available_batch.get("sell_price", 0)) / conversion
+                            
+                            # Create selling unit response
+                            selling_unit_response = {
+                                "type": "selling_unit",
+                                "item_id": item_id,
+                                "main_item_id": item_id,
+                                "sell_unit_id": su.get("sell_unit_id"),
+                                "category_id": item.get("category_id") or category_id,
+                                "category_name": item.get("category_name") or category_name,
+                                "name": f"{su_name}",
+                                "display_name": su_display_name,
+                                "parent_item_name": item_name,
+                                "thumbnail": su.get("thumbnail") or item.get("thumbnail"),
+                                "batch_status": batch_status,
+                                "batch_id": batch.get("batch_id") if batch else None,
+                                "batch_name": batch.get("batch_name") if batch else None,
+                                "batch_remaining": availability["real_quantity"] if availability else 0,
+                                "real_available_units": available_selling_units,  # This is now CORRECT!
+                                "real_available_fraction": 0,  # Not used with new logic
+                                "price": round(unit_price, 4),
+                                "available_stock": round(float(batch.get("quantity", 0)) if batch else 0, 2),
+                                "conversion_factor": conversion,
+                                "base_unit": batch.get("unit", item.get("base_unit", "unit")) if batch else item.get("base_unit", "unit"),
+                                "batch_switch_required": not can_fulfill and available_selling_units <= 0,
+                                "can_fulfill": can_fulfill,
+                                "is_current_batch": best_batch_info.get("is_current", False) if best_batch_info else False,
+                                "next_batch_available": next_available_batch is not None,
+                                "next_batch_id": next_available_batch.get("batch_id") if next_available_batch else None,
+                                "next_batch_name": next_available_batch.get("batch_name") if next_available_batch else None,
+                                "next_batch_price": round(next_unit_price, 4) if next_unit_price else None,
+                                "has_batch_links": len(su.get("batch_links", [])) > 0,
+                                "batch_links": su.get("batch_links", []),
+                                "notifications": notifications,
+                                "unit_type": "selling_unit",
+                                "search_score": max_score,
+                                "matched_by": best_score_type,
+                                "debug": {
+                                    "match_type": best_score_type,
+                                    "matched_text": su_display_name if best_score_type == "su_display" else su_name,
+                                    "score_calculation": su_debug_info,
+                                    "parent_item": item_name,
+                                    "parent_score": parent_item_score,
+                                    "query_used": query,
+                                    "batch_available_units": available_selling_units,
+                                    "conversion_applied": conversion,
+                                    "parent_batch_qty": batch.get("quantity", 0) if batch else 0
+                                }
+                            }
+                            results.append(selling_unit_response)
+                            
+                            search_debug_info.append({
+                                "item_name": f"{item_name} → {su_display_name}",
+                                "type": "selling_unit",
+                                "score": max_score,
+                                "match_type": best_score_type,
+                                "batch_status": batch_status,
+                                "can_fulfill": can_fulfill,
+                                "available_units": available_selling_units,
+                                "conversion": conversion
+                            })
+                            
+                            print(f"      📝 Added selling unit (score: {max_score:.1f}, status: {batch_status}, units: {available_selling_units})")
+                        else:
+                            print(f"      ❌ Selling unit score too low: {max_score:.1f} (threshold: 30)")
+                    else:
+                        if len(selling_units) <= 3:
+                            print(f"      ❌ Selling Unit {su_idx+1}: '{su_display_name}' - no match")
+
+        # --------------------------------------------------
+        # ENHANCED SORTING WITH SEARCH SCORING
+        # --------------------------------------------------
+        
+        print(f"\n📊 SORTING {len(results)} RESULTS...")
+        
+        # Sort with priority:
+        # 1. Can fulfill (available for sale)
+        # 2. Higher search score
+        # 3. More available units
+        # 4. Main items before selling units
+        # 5. Alphabetical
+        results.sort(key=lambda x: (
+            not x.get("can_fulfill", False),
+            -x.get("search_score", 0),
+            -x.get("real_available_units", 0),
+            x.get("type") == "selling_unit",
+            x.get("name", "").lower()
+        ))
+        
+        print(f"\n🏆 FINAL RESULTS ORDER:")
+        for i, result in enumerate(results[:10]):
+            print(f"  {i+1}. {result.get('type')}: '{result.get('name')}'")
+            print(f"     Score: {result.get('search_score', 0):.1f}, Can fulfill: {result.get('can_fulfill')}")
+            print(f"     Available units: {result.get('real_available_units', 0)}")
+            print(f"     Batch: {result.get('batch_status')}")
+
+        processing_time = round((time.time() - start_time) * 1000, 2)
+        
+        # Calculate statistics
+        scored_results = len([r for r in results if r.get("search_score", 0) > 0])
+        high_score_results = len([r for r in results if r.get("search_score", 0) >= 80])
+        main_items_count = len([r for r in results if r.get("type") == "main_item"])
+        selling_units_count = len([r for r in results if r.get("type") == "selling_unit"])
+        
+        can_fulfill_count = sum(1 for r in results if r.get("can_fulfill", False))
+        needs_switch_count = sum(1 for r in results if r.get("batch_switch_required", False))
+
+        print(f"\n{'='*80}")
+        print(f"📈 SEARCH COMPLETE WITH FIXED CONVERSION LOGIC")
+        print(f"{'='*80}")
+        print(f"Total items scanned: {total_items_scanned}")
+        print(f"Total selling units scanned: {total_selling_units_scanned}")
+        print(f"Total results found: {len(results)}")
+        print(f"  - Main items: {main_items_count}")
+        print(f"  - Selling units: {selling_units_count}")
+        print(f"  - Can fulfill orders: {can_fulfill_count}")
+        print(f"  - Need batch switch: {needs_switch_count}")
+        print(f"  - High score matches (≥80): {high_score_results}")
+        print(f"Processing time: {processing_time}ms")
+        print(f"{'='*80}\n")
+
         return jsonify({
             "items": results,
             "meta": {
                 "shop_id": shop_id,
+                "shop_name": shop_name,
                 "query": query,
                 "cart_id": customer_cart_id,
                 "results": len(results),
-                "processing_time_ms": round(processing_time, 2),
-                "using_index": True,
-                "cache_last_updated": embedding_cache_full.get("last_updated")
+                "scored_results": scored_results,
+                "high_score_results": high_score_results,
+                "main_items_count": main_items_count,
+                "selling_units_count": selling_units_count,
+                "can_fulfill_count": can_fulfill_count,
+                "needs_switch_count": needs_switch_count,
+                "items_scanned": total_items_scanned,
+                "selling_units_scanned": total_selling_units_scanned,
+                "processing_time_ms": processing_time,
+                "cache_last_updated": embedding_cache_full.get("last_updated"),
+                "note": "Enhanced search with FIXED conversion logic (multiply, not divide!)"
+            },
+            "debug": {
+                "search_debug_info": search_debug_info,
+                "sorting_priority": [
+                    "1. Items that can fulfill orders",
+                    "2. Higher search score",
+                    "3. More available units",
+                    "4. Main items before selling units",
+                    "5. Alphabetical order"
+                ],
+                "conversion_logic": [
+                    "Selling units: available = parent_quantity × conversion_factor",
+                    "Price per unit: price = batch_price ÷ conversion_factor",
+                    "Can fulfill if: available_selling_units > 0"
+                ]
             }
         }), 200
 
     except Exception as e:
-        print(f"❌ SEARCH ERROR: {e}")
         import traceback
-        traceback.print_exc()
+        error_trace = traceback.format_exc()
+        print(f"\n❌ UNEXPECTED ERROR:")
+        print(f"{'='*80}")
+        print(error_trace)
+        print(f"{'='*80}")
         
         return jsonify({
             "items": [],
             "meta": {
                 "error": str(e),
-                "processing_time_ms": round((time.time() - start_time) * 1000, 2)
+                "error_type": type(e).__name__,
+                "processing_time_ms": round((time.time() - start_time) * 1000, 2),
+                "note": "Check server logs for detailed error trace"
             }
         }), 500
 
@@ -972,7 +1330,7 @@ def complete_sale():
             quantity = float(cart_item.get("quantity", 0))
             unit = cart_item.get("unit", "unit")
             conversion_factor = float(cart_item.get("conversion_factor", 1))
-            item_type = cart_item.get("type", "main_item")
+            item_type = cart_item.get("type", "main_item")  # main_item or selling_unit
             
             print(f"   Type: {item_type}")
             print(f"   Quantity entered: {quantity}")
@@ -1017,9 +1375,10 @@ def complete_sale():
             batch = batches[batch_index]
             batch_qty = float(batch.get("quantity", 0))
 
-            # CRITICAL FIX: CONVERSION LOGIC
+            # ✅ CRITICAL FIX: CONVERSION LOGIC
             if item_type == "selling_unit":
                 # Selling units: quantity ÷ conversion_factor
+                # Example: 2 single units ÷ 20 = 0.1 cartons
                 base_qty = quantity / conversion_factor
                 print(f"   Selling unit: {quantity} units ÷ {conversion_factor} = {base_qty} base units")
             else:
@@ -1062,7 +1421,7 @@ def complete_sale():
                 "type": "sale",
                 "item_type": item_type,
                 "batchId": batch_id,
-                "quantity": base_qty,
+                "quantity": base_qty,  # In base units
                 "selling_units_quantity": quantity if item_type == "selling_unit" else None,
                 "unit": unit,
                 "sellPrice": sell_price,
@@ -1101,7 +1460,7 @@ def complete_sale():
 
             print(f"   ✅ Deducted: {base_qty} base units from batch")
             print(f"   ✅ Remaining in batch: {batches[batch_index]['quantity']}")
-            print(f"   ✅ Total price: KSh {total_price}")
+            print(f"   ✅ Total price: ${total_price}")
 
         return jsonify({
             "success": True,
@@ -1152,7 +1511,6 @@ def item_optimization():
 # ======================================================
 @app.route("/debug-cache", methods=["GET"])
 def debug_cache():
-    global search_index
     """Debug endpoint to check cache contents (updated with batch tracking)"""
     if not embedding_cache_full["shops"]:
         return jsonify({"error": "Cache empty"}), 404
@@ -1193,12 +1551,6 @@ def debug_cache():
                 "total_batches": total_batches,
                 "items_with_batches": items_with_batches,
                 "last_updated": embedding_cache_full["last_updated"]
-            },
-            "search_index": {
-                "built_at": search_index.last_built if search_index else None,
-                "total_items_indexed": search_index.total_items if search_index else 0,
-                "total_selling_units_indexed": search_index.total_selling_units if search_index else 0,
-                "unique_keywords": len(search_index.word_index) if search_index else 0
             }
         })
     except (IndexError, KeyError) as e:
@@ -1214,14 +1566,6 @@ def ensure_plan():
     Creates a 'Solo' plan only if none exists.
     """
     try:
-        if db is None:
-            print("❌ Firebase not initialized - cannot ensure plan")
-            return jsonify({
-                "success": False,
-                "error": "Database connection not available",
-                "details": "Firebase not initialized - check server logs"
-            }), 503
-
         data = request.get_json(silent=True) or {}
         shop_id = data.get("shop_id")
 
@@ -1231,8 +1575,6 @@ def ensure_plan():
                 "error": "shop_id is required"
             }), 400
 
-        print(f"📝 Ensuring plan for shop: {shop_id}")
-
         plan_ref = (
             db.collection("Shops")
               .document(shop_id)
@@ -1240,8 +1582,7 @@ def ensure_plan():
               .document("default")
         )
 
-        plan_doc = plan_ref.get()
-        if plan_doc.exists:
+        if plan_ref.get().exists:
             return jsonify({
                 "success": True,
                 "message": "Plan already exists for this shop."
@@ -1271,12 +1612,9 @@ def ensure_plan():
 
     except Exception as e:
         print(f"🔥 ensure-plan error: {e}")
-        import traceback
-        traceback.print_exc()
         return jsonify({
             "success": False,
-            "error": "Internal server error",
-            "details": str(e)
+            "error": "Internal server error"
         }), 500
 
 # ======================================================
@@ -1335,56 +1673,32 @@ def test_selling_units():
         
     except Exception as e:
         return jsonify({"error": str(e)}), 500
-
-# ======================================================
-# GOOGLE SITE VERIFICATION
-# ======================================================
-@app.route('/google0da523514258b2c9.html')
-def google_verify():
-    """Serve Google verification file"""
-    from flask import send_from_directory
-    return send_from_directory('.', 'google0da523514258b2c9.html')
-
 # ======================================================
 # RUN SERVER
 # ======================================================
+# THIS RUNS FOR BOTH DEVELOPMENT AND PRODUCTION (Gunicorn)
 print("[INIT] Preloading FULL cache (with batch tracking)...")
 try:
-    db = get_firebase_client()
-    
-    # Initialize search_index FIRST
-    search_index = SearchIndex()
-    
     refresh_full_item_cache()
-    print("✅ Cache and search index initialized successfully")
+    print("✅ Cache initialized successfully")
 except Exception as e:
     print(f"⚠️ Cache initialization error: {e}")
     print("⚠️ Continuing anyway - cache will populate on first request")
 
-# CRITICAL FIX: Check if we're on production
-IS_PRODUCTION = os.environ.get('RENDER', False) or os.environ.get('PRODUCTION', False)
+# Set up listeners for both main items AND selling units
+print("[INIT] Setting up Firestore listeners...")
+try:
+    db.collection_group("items").on_snapshot(on_full_item_snapshot)
+    db.collection_group("sellUnits").on_snapshot(on_selling_units_snapshot)
+    print("[READY] Listeners active for items and selling units")
+    print("✅ Items listener active")
+    print("✅ Selling units listener active")
+    print("⚡ Cache will refresh within 1-2 seconds of any change")
+except Exception as e:
+    print(f"⚠️ Listener setup error: {e}")
 
-if IS_PRODUCTION:
-    print("[INFO] Running in production - DISABLING Firestore listeners to prevent connection exhaustion")
-    print("[INFO] Cache will only refresh on server restart or via manual trigger")
-else:
-    # Set up listeners ONLY for local development
-    print("[INIT] Setting up Firestore listeners for development...")
-    try:
-        if db:
-            db.collection_group("items").on_snapshot(on_full_item_snapshot)
-            db.collection_group("sellUnits").on_snapshot(on_selling_units_snapshot)
-            print("[READY] Listeners active for items and selling units")
-    except Exception as e:
-        print(f"⚠️ Listener setup error: {e}")
-
-# Add a manual refresh endpoint (for emergencies)
-@app.route("/admin/refresh-cache", methods=["POST"])
-def admin_refresh_cache():
-    """Manually trigger cache refresh"""
-    refresh_full_item_cache()
-    return jsonify({"success": True, "message": "Cache refreshed"})
-
+# This block ONLY runs for local development
 if __name__ == "__main__":
+    # For local development only - use Flask dev server
     port = int(os.environ.get("PORT", 5000))
     app.run(host="0.0.0.0", port=port, debug=True)

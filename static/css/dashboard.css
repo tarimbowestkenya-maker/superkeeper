@@ -1,0 +1,460 @@
+:root {
+  --item-close-offset: 72px;
+  --nav-height: 60px; /* fallback; will be updated by JS when navbar grows (staff card) */
+  --banner-height: 60px; /* Add banner height variable */
+}
+
+/* ------------------------------
+   General Dashboard Styles
+-------------------------------*/
+body {
+    margin: 0;
+    font-family: Arial, Helvetica, sans-serif;
+    background-color: #f5f6fa;
+    color: #333;
+    /* REMOVED: padding-top: var(--nav-height); - this was causing the gap! */
+    padding-top: 0 !important;
+}
+
+/* ------------------------------
+   Navbar - FIXED AT VERY TOP
+-------------------------------*/
+.navbar {
+    position: fixed;
+    top: 0 !important;
+    left: 0;
+    width: 100%;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 12px 20px;
+    background-color: #4285F4;
+    color: white;
+    box-shadow: 0 2px 6px rgba(0,0,0,0.15);
+    z-index: 4000;
+    margin: 0;
+    box-sizing: border-box;
+}
+
+/* ------------------------------
+   Plan Banner - FIXED DIRECTLY BELOW NAVBAR
+-------------------------------*/
+#plan-banner-container {
+    position: fixed !important;
+    top: 60px !important; /* Exactly navbar height */
+    left: 0 !important;
+    right: 0 !important;
+    z-index: 3999 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: linear-gradient(135deg, #0f172a, #1e293b) !important;
+    border-bottom: 2px solid #8B5CF660 !important;
+}
+
+#plan-banner-container > div {
+    margin: 0 !important;
+    padding: 12px 24px !important;
+    background: linear-gradient(135deg, #0f172a, #1e293b) !important;
+    border-bottom: 2px solid #8B5CF660 !important;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.1) !important;
+}
+
+.nav-left #user-name { font-weight: bold; font-size: 1rem; }
+
+.nav-right button {
+    background-color: white;
+    color: #4285F4;
+    border: none;
+    padding: 8px 16px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-weight: bold;
+    transition: all 0.2s;
+}
+
+.nav-right button:hover { background-color: #f1f1f1; }
+
+/* ------------------------------
+   Header - ADD MARGIN TOP TO PUSH BELOW FIXED ELEMENTS
+-------------------------------*/
+header { 
+    text-align: center; 
+    padding: 30px 20px; 
+    margin-top: 120px; /* navbar (60px) + banner (60px) */
+}
+header h1 { font-size: 2rem; margin-bottom: 8px; color: #222; }
+header p { font-size: 1rem; color: #555; }
+
+/* ------------------------------
+   Action Buttons - ADD MARGIN TOP
+-------------------------------*/
+.action-buttons { 
+    display: flex; 
+    flex-direction: column; 
+    justify-content: center; 
+    align-items: center; 
+    gap: 30px; 
+    margin: 40px 0;
+    margin-top: 0; /* Reset if needed */
+}
+
+.red-btn { background-color: #e53935; color: white; font-size: 1.5rem; font-weight: bold; border: none; border-radius: 50%; width: 140px; height: 140px; cursor: pointer; box-shadow: 0 4px 8px rgba(0,0,0,0.2); transition: transform 0.2s, box-shadow 0.2s; }
+.red-btn:hover { transform: scale(1.05); box-shadow: 0 6px 12px rgba(0,0,0,0.25); }
+
+.blue-btn { background-color: #1e88e5; color: white; font-size: 1.2rem; font-weight: bold; border: none; border-radius: 12px; padding: 25px 50px; cursor: pointer; box-shadow: 0 4px 8px rgba(0,0,0,0.2); transition: transform 0.2s, box-shadow 0.2s; }
+.blue-btn:hover { transform: scale(1.03); box-shadow: 0 6px 12px rgba(0,0,0,0.25); }
+
+/* ------------------------------
+   Overlay - STARTS BELOW BANNER
+-------------------------------*/
+.overlay {
+  position: fixed;
+  top: 120px; /* navbar (60px) + banner (60px) */
+  left: 0;
+  width: 100%;
+  height: calc(100% - 120px);
+  background-color: rgba(0,0,0,0.5);
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  align-items: stretch;
+  z-index: 1000;
+  pointer-events: auto;
+}
+.overlay.hidden { display: none !important; }
+
+/* FIXED: Added properties to ensure full height */
+.overlay-content {
+  background: white;
+  width: 100%;
+  height: 100%; 
+  min-height: 100%;
+  max-height: 100%;
+  position: relative;
+  padding: 16px;
+  overflow-y: auto;
+  z-index: 1001;
+  box-sizing: border-box; 
+  flex: 1;
+}
+.overlay-content.hidden { display: none !important; }
+
+/* ------------------------------
+   Categories Button - HIDDEN (using new Quick Add button instead)
+-------------------------------*/
+.categories-btn { 
+    display: none !important; 
+}
+
+/* ------------------------------
+   Categories & Subcategories
+-------------------------------*/
+.categories-list { margin-top: 60px; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px; }
+
+.category-item { background-color: #f1f1f1; padding: 8px; border-radius: 6px; font-size: 1rem; font-weight: bold; cursor: pointer; display: flex; flex-direction: column; min-width: 150px; }
+.category-item:hover { background-color: #e0e0e0; }
+
+.children { margin-top: 6px; margin-left: 25px; border-left: 2px dashed #ccc; padding-left: 12px; }
+.children .category-item { background-color: #e8f5e9; margin: 4px 0; padding: 4px 8px; border-radius: 4px; }
+
+.item { background-color: #d1c4e9; padding: 4px 8px; border-radius: 4px; margin: 4px 0; font-size: 0.9rem; font-weight: normal; display: block; margin-left: 20px; cursor: pointer; }
+
+/* ------------------------------
+   Item Detail Full-Screen Overlay
+-------------------------------*/
+.item-detail {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background: #fff;
+    padding: 20px;
+    box-sizing: border-box;
+    z-index: 2100;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    overflow-y: auto;
+    pointer-events: auto;
+}
+.item-detail.hidden { display: none !important; }
+
+.item-detail-header {
+    display: flex;
+    justify-content: flex-start;
+    align-items: center;
+    width: 100%;
+    margin-bottom: 20px;
+    position: relative;
+}
+.item-detail h3 { margin: 0; font-size: 1.5rem; color: #222; }
+.item-detail p { margin: 6px 0; font-size: 1rem; color: #555; }
+
+/* Close X centered across the top */
+.close-x {
+    position: absolute;
+    top: 10px;
+    left: 40%;
+    transform: translateX(-50%);
+    font-size: 1.5rem;
+    font-weight: bold;
+    color: #555;
+    cursor: pointer;
+    transition: color 0.2s, transform 0.08s;
+    z-index: 2120;
+    width: 44px;
+    height: 44px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(255,255,255,0.95);
+    border-radius: 50%;
+    border: 1px solid rgba(0,0,0,0.06);
+    pointer-events: auto;
+}
+.close-x:hover { color: #e53935; transform: translate(-50%, -1px); }
+
+/* Edit button remains top-right */
+.edit-btn {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    z-index: 2110;
+    background-color: #1e88e5;
+    color: white;
+    border: none;
+    border-radius: 6px;
+    padding: 6px 14px;
+    cursor: pointer;
+    font-weight: bold;
+    transition: background-color 0.2s, transform 0.08s;
+    pointer-events: auto;
+}
+.edit-btn:hover { background-color: #1565c0; transform: translateY(-1px); }
+
+/* Ensure header text has left padding so it doesn't collide with absolute controls */
+.item-detail-header > h3 { padding-left: 6px; }
+
+/* ------------------------------
+   Item Detail Enhancements
+-------------------------------*/
+.item-images { display: flex; flex-direction: column; gap: 12px; margin-bottom: 20px; }
+.image-slot { position: relative; display: flex; flex-direction: column; align-items: flex-start; }
+.image-slot img { max-width: 180px; border-radius: 6px; border: 1px solid #ddd; display: block; }
+.image-slot .placeholder { width: 180px; height: 120px; display: flex; align-items: center; justify-content: center; background: #fafafa; border: 1px dashed #ddd; color: #999; border-radius: 6px; }
+
+.retake-btn { margin-top: 8px; background-color: #f57c00; color: white; border: none; border-radius: 6px; padding: 6px 12px; cursor: pointer; font-weight: bold; transition: background-color 0.2s; }
+.retake-btn:hover { background-color: #ef6c00; }
+
+/* ------------------------------
+   Prices Section
+-------------------------------*/
+.item-prices { margin-top: 10px; align-self: flex-start; }
+.item-prices p { margin: 4px 0; font-size: 1rem; color: #444; }
+.item-prices a { display: inline-block; margin-top: 10px; color: #1e88e5; font-weight: bold; text-decoration: none; }
+.item-prices a:hover { text-decoration: underline; }
+
+/* Editable inputs inside item detail */
+#item-meta label { display: flex; flex-direction: column; font-size: 0.9rem; color: #333; font-weight: 500; }
+#item-meta input { margin-top: 6px; padding: 8px 10px; border: 1px solid #ccc; border-radius: 6px; font-size: 1rem; width: 220px; }
+
+/* Upload image button */
+#upload-image-btn { margin-top: 10px; background-color: #43a047; color: white; border: none; border-radius: 6px; padding: 8px 14px; cursor: pointer; font-weight: bold; transition: background-color 0.2s; align-self: flex-start; }
+#upload-image-btn:hover { background-color: #2e7d32; }
+
+/* ------------------------------
+   Transaction Overlay
+-------------------------------*/
+.modal { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background-color: rgba(0,0,0,0.6); display: flex; justify-content: center; align-items: center; z-index: 3000; }
+.modal.hidden { display: none !important; }
+
+.modal-content { background: white; padding: 20px; border-radius: 8px; width: 400px; text-align: center; position: relative; }
+#transaction-overlay .modal-content { width: 520px; max-height: 80%; overflow-y: auto; text-align: left; }
+
+#transaction-title { margin-bottom: 16px; font-size: 1.4rem; font-weight: bold; color: #222; }
+#transaction-list { margin-bottom: 20px; padding: 10px; border: 1px solid #ddd; border-radius: 6px; background: #fafafa; max-height: 300px; overflow-y: auto; }
+#transaction-list p { margin: 6px 0; font-size: 0.95rem; color: #555; }
+
+#add-transaction-btn { background-color: #43a047; color: white; border: none; border-radius: 6px; padding: 8px 14px; cursor: pointer; font-weight: bold; transition: background-color 0.2s; }
+#add-transaction-btn:hover { background-color: #2e7d32; }
+
+/* ------------------------------
+   Modal controls and danger styles
+-------------------------------*/
+.modal-content h3 { margin-bottom: 16px; }
+.modal-content button { margin: 6px; padding: 8px 12px; border: none; border-radius: 6px; cursor: pointer; font-weight: bold; background-color: #f1f1f1; transition: background-color 0.2s; }
+.modal-content button:hover { background-color: #e0e0e0; opacity: 0.9; }
+
+.danger-btn { background-color: #e53935; color: white; }
+.danger-btn:hover { background-color: #c62828; }
+
+/* ------------------------------
+   Hidden state utility
+-------------------------------*/
+.hidden { display: none; }
+
+/* ------------------------------
+   Responsive adjustments
+-------------------------------*/
+@media (max-width: 768px) {
+  .navbar {
+    height: 50px;
+    padding: 0 16px;
+  }
+  
+  #plan-banner-container {
+    top: 50px !important;
+  }
+  
+  #plan-banner-container > div {
+    padding: 10px 16px !important;
+  }
+  
+  header {
+    margin-top: 100px; /* 50 + 50 */
+  }
+  
+  .overlay {
+    top: 100px;
+    height: calc(100% - 100px);
+  }
+}
+
+@media (max-width: 480px) {
+  :root { 
+    --item-close-offset: 48px; 
+  }
+  
+  .navbar {
+    height: 45px;
+  }
+  
+  #plan-banner-container {
+    top: 45px !important;
+  }
+  
+  #plan-banner-container > div {
+    padding: 8px 12px !important;
+  }
+  
+  header {
+    margin-top: 90px; /* 45 + 45 */
+  }
+  
+  .overlay {
+    top: 90px;
+    height: calc(100% - 90px);
+  }
+  
+  .item-detail { padding: 12px; }
+  .close-x { width: 36px; height: 36px; font-size: 1.1rem; top: 8px; left: 50%; transform: translateX(-50%); }
+  .edit-btn { right: 8px; top: 8px; padding: 5px 8px; font-size: 14px; }
+  #item-meta input { width: 160px; }
+}
+
+/* Safe area support for notched phones */
+@supports (padding: max(0px)) {
+  @media (max-width: 768px) {
+    header {
+      margin-top: max(100px, env(safe-area-inset-top) + 100px);
+    }
+    
+    .overlay {
+      top: max(100px, env(safe-area-inset-top) + 100px);
+      height: calc(100% - max(100px, env(safe-area-inset-top) + 100px));
+    }
+  }
+  
+  @media (max-width: 480px) {
+    header {
+      margin-top: max(90px, env(safe-area-inset-top) + 90px);
+    }
+    
+    .overlay {
+      top: max(90px, env(safe-area-inset-top) + 90px);
+      height: calc(100% - max(90px, env(safe-area-inset-top) + 90px));
+    }
+  }
+}
+
+/* ============================================================
+   MOBILE FIXES - Close button positioning
+   ============================================================ */
+@media (max-width: 480px) {
+  /* Adjust overlay to start lower on mobile to avoid banner overlap */
+  .overlay {
+    top: 105px !important; /* Slightly lower than the banner to give close button room */
+    height: calc(100% - 105px) !important;
+  }
+  
+  /* Adjust close button position on mobile - move it down */
+  #categories-close-btn {
+    top: 12px !important; /* Increased from 8px to move it down */
+    right: 8px !important;
+    width: 32px !important;
+    height: 32px !important;
+    font-size: 20px !important;
+    z-index: 1020 !important;
+    /* Add a subtle shadow to make it more visible */
+    box-shadow: 0 2px 8px rgba(0,0,0,0.15) !important;
+  }
+  
+  /* Add padding to overlay content to prevent button overlap */
+  .overlay-content {
+    padding-top: 45px !important; /* Increased from 40px to create more space */
+  }
+  
+  /* Ensure Quick Add button doesn't get hidden */
+  .quick-add-trigger-container {
+    margin-top: 8px;
+    margin-bottom: 10px;
+  }
+  
+  /* Make Quick Add button full width on mobile */
+  #quickAddTriggerBtn {
+    width: 100% !important;
+    min-width: auto !important;
+    padding: 14px 16px !important; /* Slightly larger for better touch target */
+    font-size: 15px !important;
+  }
+  
+  /* Ensure navbar and banner heights are consistent */
+  .navbar {
+    height: 45px;
+  }
+  
+  #plan-banner-container {
+    top: 45px !important;
+  }
+  
+  #plan-banner-container > div {
+    padding: 8px 12px !important;
+  }
+}
+
+/* Extra small devices */
+@media (max-width: 360px) {
+  .overlay {
+    top: 100px !important;
+    height: calc(100% - 100px) !important;
+  }
+  
+  #categories-close-btn {
+    top: 10px !important;
+    right: 6px !important;
+    width: 28px !important;
+    height: 28px !important;
+    font-size: 18px !important;
+    box-shadow: 0 2px 6px rgba(0,0,0,0.15) !important;
+  }
+  
+  .overlay-content {
+    padding-top: 42px !important;
+  }
+  
+  #quickAddTriggerBtn {
+    padding: 12px 14px !important;
+    font-size: 14px !important;
+  }
+}

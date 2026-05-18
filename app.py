@@ -48,7 +48,16 @@ def debug_memory():
 # ======================================================
 # FIREBASE CONFIG
 # ======================================================
-cred = credentials.Certificate("serviceAccountKey.json")
+import os
+import json
+
+# Try to get credentials from environment variable first (for Render)
+if os.environ.get('FIREBASE_CREDENTIALS'):
+    cred_dict = json.loads(os.environ['FIREBASE_CREDENTIALS'])
+    cred = credentials.Certificate(cred_dict)
+else:
+    # Local development - use the file
+    cred = credentials.Certificate("serviceAccountKey.json")
 firebase_admin.initialize_app(cred)
 db = firestore.client()
 
